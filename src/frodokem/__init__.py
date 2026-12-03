@@ -1,0 +1,43 @@
+"""Public interface for the sec9-frodokem exercise."""
+
+from .kem import (
+    BOUND,
+    CT_LEN,
+    ERROR,
+    MU_LEN,
+    N,
+    PK_LEN,
+    Q,
+    SEED_LEN,
+    STAGES,
+    decode_ct,
+    decode_pk,
+    decapsulate,
+    encapsulate,
+    encode_pk,
+    keygen,
+    matrix,
+    multiply,
+    parameters,
+)
+
+__all__ = [
+    "ERROR",
+    "STAGES",
+    "N",
+    "Q",
+    "SEED_LEN",
+    "MU_LEN",
+    "PK_LEN",
+    "CT_LEN",
+    "BOUND",
+    "parameters",
+    "matrix",
+    "multiply",
+    "encode_pk",
+    "decode_pk",
+    "decode_ct",
+    "keygen",
+    "encapsulate",
+    "decapsulate",
+]
