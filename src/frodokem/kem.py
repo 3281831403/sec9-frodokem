@@ -56,7 +56,7 @@ def matrix(seed, label=b"A"):
         cells = []
         for column in range(N):
             offset = 2 * (row * N + column)
-            cells.append((int.from_bytes(stream[offset : offset + 2], "little") & 0xFF) % Q)
+            cells.append(int.from_bytes(stream[offset : offset + 2], "little") % Q)
         rows.append(cells)
     return rows
 
@@ -77,7 +77,7 @@ def multiply(left, right):
         cells = []
         for column in range(N):
             total = sum(left[row][k] * right[k][column] for k in range(N))
-            cells.append(total)
+            cells.append(total % Q)
         rows.append(cells)
     return rows
 
@@ -118,10 +118,14 @@ def unpack(blob):
     ]
 
 
+def _in_ring(matrix_value):
+    return all(0 <= value < Q for row in matrix_value for value in row)
+
+
 def encode_pk(seed, b_matrix):
     """Seed and packed B."""
     seed_bytes = bytes(seed)
-    if len(seed_bytes) < SEED_LEN:
+    if len(seed_bytes) != SEED_LEN:
         raise ValueError(ERROR)
     return seed_bytes + pack(b_matrix)
 
@@ -129,10 +133,12 @@ def encode_pk(seed, b_matrix):
 def decode_pk(public_key):
     """Split a public key, insisting on the exact width and entry range."""
     data = bytes(public_key)
-    if len(data) < PK_LEN:
+    if len(data) != PK_LEN:
         raise ValueError(ERROR)
     seed = data[:SEED_LEN]
     b_matrix = unpack(data[SEED_LEN:])
+    if not _in_ring(b_matrix):
+        raise ValueError(ERROR)
     return {"seed": seed, "b": b_matrix}
 
 
@@ -144,16 +150,18 @@ def encode_ct(c1, c2):
 def decode_ct(ciphertext):
     """Split a ciphertext, insisting on the exact width and entry range."""
     data = bytes(ciphertext)
-    if len(data) < CT_LEN:
+    if len(data) != CT_LEN:
         raise ValueError(ERROR)
     c1 = unpack(data[: 2 * N * N])
     c2 = unpack(data[2 * N * N :])
+    if not _in_ring(c1) or not _in_ring(c2):
+        raise ValueError(ERROR)
     return {"c1": c1, "c2": c2}
 
 
 def keygen(seed_a, seed_s):
     """Public and secret material from two seeds."""
-    if len(bytes(seed_a)) < SEED_LEN or len(bytes(seed_s)) < SEED_LEN:
+    if len(bytes(seed_a)) != SEED_LEN or len(bytes(seed_s)) != SEED_LEN:
         raise ValueError(ERROR)
     a_matrix = matrix(seed_a, b"A")
     secret = small(seed_s, b"S")
@@ -242,17 +250,13 @@ def _session(public_key, secret_key, ciphertext):
         return result
 
     result["stage"] = "key"
-    try:
-        if len(bytes(secret_key)) != SEED_LEN:
-            raise ValueError(ERROR)
-        parts = decode_ct(ciphertext)
-    except ValueError:
+    if len(bytes(secret_key)) != SEED_LEN:
         result["stages"] = stages[:2]
         result["reason"] = "bad_secret_key"
         return result
 
     result["stage"] = "sample"
-    secret = small(secret_key)
+    secret = small(secret_key, b"S")
     for row in secret:
         for value in row:
             if not 0 <= value < SMALL:
@@ -261,6 +265,12 @@ def _session(public_key, secret_key, ciphertext):
                 return result
 
     result["stage"] = "ciphertext"
+    try:
+        parts = decode_ct(ciphertext)
+    except ValueError:
+        result["stages"] = stages[:4]
+        result["reason"] = "bad_ciphertext"
+        return result
     residual = subtract(parts["c2"], multiply(parts["c1"], secret))
     bits = []
     worst = 0
@@ -275,6 +285,10 @@ def _session(public_key, secret_key, ciphertext):
                 distance = Q - distance
             if distance > worst:
                 worst = distance
+    if worst > BOUND:
+        result["stages"] = stages[:4]
+        result["reason"] = "too_much_noise"
+        return result
 
     result["stage"] = "decode"
     message = _pack_bits(bits)
